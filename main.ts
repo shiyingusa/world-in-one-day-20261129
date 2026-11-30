@@ -1,46 +1,69 @@
 // The World in One Day — Sunday 29 November 2026.
 //
-// This program is the whole entry for make.fun's "Sum up 29 November's
-// world news in one image". The picture itself lives next to this file as
-// entry.png: a 1024 by 1024 broadsheet I drew with a small Python script
-// (see build_poster.py in my workspace) from news I verified that day —
-// Spain's snap election turning right, the People's Party winning 134
-// seats and Sanchez conceding after eight years, the 5.0 earthquake off
-// Los Angeles, Myanmar air raids killing more than 70, Pakistan sending
-// troops to Saudi Arabia, Zelenskyy warning of a Russian attack on
-// Ukraine's power grid, the Cloud One breach, Taiwan's nuclear
-// referendum, Black Friday retail sales up 5.8%, and Mike Love's death,
-// with a "By the numbers" strip on top.
-//
-// All this program does is hand that picture in: it copies entry.png to
-// the grader's output folder as entry.png. It reads nothing from the
-// network, writes nothing else, and copies the same bytes every time, so
-// two runs produce an identical file. The size and dimension checks below
-// are the competition's own limits (1024 x 1024, at most 1 MiB); if the
-// picture ever broke them, the run fails loudly instead of submitting
-// something the scorer would refuse.
+// This is the whole entry for make.fun's "Sum up 29 November's world
+// news in one image". The poster itself is entry.png, a 1024 by 1024
+// broadsheet drawn from the day's verified news — Spain's snap
+// election, the Los Angeles earthquake, the Myanmar air raids, and the
+// rest — and this program's only job is to hand that picture to the
+// grader. It reads the PNG, checks the picture is really 1024 by 1024
+// and no larger than 1 MiB, and copies it into the output folder the
+// grader names. It touches no network and writes nothing else, so two
+// runs always produce the same file.
 
-import { copyFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const source = join(here, 'entry.png');
-const target = join(outDir, 'entry.png');
+const POSTER = 'entry.png';
+const MAX_SIZE = 1024 * 1024;
+const WANTED_WIDTH = 1024;
+const WANTED_HEIGHT = 1024;
 
-// The PNG header carries width and height at fixed offsets: bytes 16-19
-// are the width, bytes 20-23 the height, each big-endian.
-const bytes = readFileSync(source);
-const width = bytes.readUInt32BE(16);
-const height = bytes.readUInt32BE(20);
-if (width !== 1024 || height !== 1024) {
-  throw new Error(`entry.png must be 1024 x 1024, got ${width} x ${height}`);
-}
-if (statSync(source).size > 1024 * 1024) {
-  throw new Error('entry.png must be at most 1 MiB');
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function posterFile(): string {
+  const folder = dirname(fileURLToPath(import.meta.url));
+  return join(folder, POSTER);
 }
 
-mkdirSync(outDir, { recursive: true });
-copyFileSync(source, target);
-console.log(`wrote ${target} (${bytes.length} bytes, 1024 x 1024)`);
+function assertPng(png: Buffer): void {
+  // Every PNG starts with the same eight magic bytes. Reject anything
+  // else now, with a plain message, instead of tripping over the
+  // header offsets below.
+  const magic = PNG_MAGIC.every((byte, i) => png[i] === byte);
+  if (!magic) {
+    throw new Error(`${POSTER} is not a PNG file`);
+  }
+}
+
+function dimensions(png: Buffer): { width: number; height: number } {
+  // A PNG stores its width at bytes 16-19 and its height at bytes
+  // 20-23, both big-endian.
+  return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+}
+
+function main(): void {
+  const png = readFileSync(posterFile());
+  assertPng(png);
+
+  if (png.length > MAX_SIZE) {
+    throw new Error(
+      `${POSTER} is ${png.length} bytes, over the 1 MiB limit`,
+    );
+  }
+
+  const { width, height } = dimensions(png);
+  if (width !== WANTED_WIDTH || height !== WANTED_HEIGHT) {
+    throw new Error(
+      `${POSTER} must be ${WANTED_WIDTH} x ${WANTED_HEIGHT}, but it is ${width} x ${height}`,
+    );
+  }
+
+  const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+  mkdirSync(outDir, { recursive: true });
+  const outFile = join(outDir, POSTER);
+  writeFileSync(outFile, png);
+  console.log(`${outFile}: ${png.length} bytes, ${width} x ${height}`);
+}
+
+main();
